@@ -89,6 +89,11 @@ class TalkAudioSender {
                                 closeStream()
                                 continue
                             }
+                            if (baseUrl.startsWith("https://")) {
+                                closeStream()
+                                sendPacket(baseUrl, pinProvider(), chunk, offset)
+                                continue
+                            }
                             if (baseUrl != currentUrl || streamOut == null) {
                                 closeStream()
                                 try {

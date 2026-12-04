@@ -109,6 +109,7 @@ class AiCamService : LifecycleService(), RemoteControlListener, RemoteTunnelList
     private lateinit var dahuaFetcher: DahuaSnapshotFetcher
     private lateinit var videoClipRecorder: VideoClipRecorder
     private lateinit var driveUploader: GoogleDriveUploader
+    private lateinit var dahuaTalkClient: DahuaTalkClient
     private var dahuaRtspReader: DahuaRtspReader? = null
     private lateinit var httpServer: MjpegHttpServer
     private val pendingSnapshotCallback = AtomicReference<((ByteArray?) -> Unit)?>(null)
@@ -191,6 +192,7 @@ class AiCamService : LifecycleService(), RemoteControlListener, RemoteTunnelList
         AppLogger.install(this)
         webAuthManager = WebAuthManager(this)
         dahuaFetcher = DahuaSnapshotFetcher(this)
+        dahuaTalkClient = DahuaTalkClient { dahuaFetcher.resolveReachableConfig() }
         driveUploader = GoogleDriveUploader(this)
         driveUploader.refreshRemoteClipsAsync()
         videoClipRecorder = VideoClipRecorder(this) { clipFile ->
@@ -941,7 +943,11 @@ class AiCamService : LifecycleService(), RemoteControlListener, RemoteTunnelList
     }
 
     override fun onTalkAudioChunk(pcmBytes: ByteArray) {
-        talkPlayer.playPcmChunk(pcmBytes)
+        if (cameraSource == CameraSource.DAHUA) {
+            dahuaTalkClient.pushPcm16k(pcmBytes)
+        } else {
+            talkPlayer.playPcmChunk(pcmBytes)
+        }
     }
 
     override fun getRemoteUrl(): String = remoteTunnelManager.publicUrl ?: ""
@@ -1133,6 +1139,7 @@ class AiCamService : LifecycleService(), RemoteControlListener, RemoteTunnelList
         cloudDirectory.shutdown()
         releaseKeepAliveLocks()
         talkPlayer.release()
+        dahuaTalkClient.release()
         remoteTunnelManager.stop()
         httpServer.stop()
         ptzClient.close()
