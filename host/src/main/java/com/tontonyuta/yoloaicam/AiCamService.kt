@@ -663,8 +663,13 @@ class AiCamService : LifecycleService(), RemoteControlListener, RemoteTunnelList
         }
         lastAnalyzedMs = now
 
+        val targetYoloInterval = if (cameraSource == CameraSource.DAHUA && autoTrackEnabled && lastDetections.isNotEmpty()) {
+            effectiveMode.intervalMs.coerceAtMost(200L)
+        } else {
+            effectiveMode.intervalMs
+        }
         val skipYoloForStream = httpServer.hasActiveStreamClients() &&
-            (now - lastYoloInferenceMs < effectiveMode.intervalMs) &&
+            (now - lastYoloInferenceMs < targetYoloInterval) &&
             pendingSnapshotCallback.get() == null
 
         if (skipYoloForStream) {
@@ -721,14 +726,23 @@ class AiCamService : LifecycleService(), RemoteControlListener, RemoteTunnelList
         lastDetections = detResults
         lastPoses = poseResults
 
-        if (cameraSource == CameraSource.DAHUA && autoTrackEnabled && detResults.isNotEmpty()) {
-            autoTracker.evaluate(detResults, flipHorizontal, flipVertical, now)?.let { move ->
-                ptzExecutor.execute {
-                    val activeCfg = dahuaFetcher.resolveReachableConfig()
-                    if (activeCfg.isConfigured()) {
-                        ptzClient.nudge(activeCfg, move.direction, move.speed, move.durationMs)
+        if (cameraSource == CameraSource.DAHUA && autoTrackEnabled) {
+            when (val cmd = autoTracker.evaluate(detResults, flipHorizontal, flipVertical, now)) {
+                is TrackingCommand.Start -> {
+                    ptzExecutor.execute {
+                        val activeCfg = dahuaFetcher.resolveReachableConfig()
+                        if (activeCfg.isConfigured()) {
+                            ptzClient.startContinuous(activeCfg, cmd.direction, cmd.speed)
+                        }
                     }
                 }
+                TrackingCommand.Stop -> {
+                    ptzExecutor.execute {
+                        val activeCfg = dahuaFetcher.resolveReachableConfig()
+                        ptzClient.stopMovement(activeCfg)
+                    }
+                }
+                TrackingCommand.None -> Unit
             }
         }
 
@@ -987,6 +1001,11 @@ class AiCamService : LifecycleService(), RemoteControlListener, RemoteTunnelList
 
     override fun onToggleAutoTracking(): Boolean {
         autoTrackEnabled = !autoTrackEnabled
+        if (!autoTrackEnabled && autoTracker.reset()) {
+            ptzExecutor.execute {
+                ptzClient.stopMovement(dahuaFetcher.resolveReachableConfig())
+            }
+        }
         AppLogger.log("Auto-Tracking toggled: $autoTrackEnabled")
         return autoTrackEnabled
     }

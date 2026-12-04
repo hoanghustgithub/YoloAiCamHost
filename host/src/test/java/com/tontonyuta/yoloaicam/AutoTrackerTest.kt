@@ -1,8 +1,7 @@
 package com.tontonyuta.yoloaicam
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AutoTrackerTest {
@@ -20,33 +19,51 @@ class AutoTrackerTest {
     }
 
     @Test
-    fun staysIdleInsideDeadzone() {
+    fun staysIdleInsideDeadzoneAndStopsWhenCentered() {
         val tracker = AutoTracker()
-        assertNull(tracker.evaluate(listOf(personAt(0.55f, 0.48f)), flipH = false, flipV = false, nowMs = 2000L))
+        assertEquals(
+            TrackingCommand.None,
+            tracker.evaluate(listOf(personAt(0.54f, 0.48f)), flipH = false, flipV = false, nowMs = 1000L)
+        )
+
+        val start = tracker.evaluate(listOf(personAt(0.88f, 0.50f)), flipH = false, flipV = false, nowMs = 1200L)
+        assertTrue(start is TrackingCommand.Start)
+        val cmd = start as TrackingCommand.Start
+        assertEquals(PtzDirection.RIGHT, cmd.direction)
+        assertEquals(3, cmd.speed)
+
+        // Once smoothed position enters deadzone, emits Stop
+        var stopCmd: TrackingCommand = TrackingCommand.None
+        for (t in 1400L..2200L step 200L) {
+            stopCmd = tracker.evaluate(listOf(personAt(0.50f, 0.50f)), flipH = false, flipV = false, nowMs = t)
+            if (stopCmd == TrackingCommand.Stop) break
+        }
+        assertEquals(TrackingCommand.Stop, stopCmd)
     }
 
     @Test
-    fun pansTowardPersonAndRespectsFlipHorizontal() {
-        val tracker = AutoTracker()
-        val moveNormal = tracker.evaluate(listOf(personAt(0.85f, 0.50f)), flipH = false, flipV = false, nowMs = 2000L)
-        assertNotNull(moveNormal)
-        assertEquals(PtzDirection.RIGHT, moveNormal!!.direction)
+    fun respectsFlipHorizontalAndLostTargetStop() {
+        val tracker = AutoTracker(lostStopDelayMs = 500L)
+        val start = tracker.evaluate(listOf(personAt(0.85f, 0.50f)), flipH = true, flipV = false, nowMs = 2000L)
+        assertTrue(start is TrackingCommand.Start)
+        assertEquals(PtzDirection.LEFT, (start as TrackingCommand.Start).direction)
 
-        val moveFlipped = tracker.evaluate(listOf(personAt(0.85f, 0.50f)), flipH = true, flipV = false, nowMs = 4000L)
-        assertNotNull(moveFlipped)
-        assertEquals(PtzDirection.LEFT, moveFlipped!!.direction)
+        // Empty detections before lost delay -> None
+        assertEquals(TrackingCommand.None, tracker.evaluate(emptyList(), flipH = true, flipV = false, nowMs = 2300L))
+        // After lost delay -> Stop
+        assertEquals(TrackingCommand.Stop, tracker.evaluate(emptyList(), flipH = true, flipV = false, nowMs = 2600L))
     }
 
     @Test
-    fun respectsCooldownAndManualPtzPause() {
-        val tracker = AutoTracker(cooldownMs = 1000L, manualPauseMs = 5000L)
-        assertNotNull(tracker.evaluate(listOf(personAt(0.15f, 0.50f)), flipH = false, flipV = false, nowMs = 2000L))
-        // Too soon (cooldown)
-        assertNull(tracker.evaluate(listOf(personAt(0.15f, 0.50f)), flipH = false, flipV = false, nowMs = 2500L))
-
-        // Manual swipe pauses tracking for 5s
-        tracker.notifyManualPtz(nowMs = 3000L)
-        assertNull(tracker.evaluate(listOf(personAt(0.15f, 0.50f)), flipH = false, flipV = false, nowMs = 6000L))
-        assertNotNull(tracker.evaluate(listOf(personAt(0.15f, 0.50f)), flipH = false, flipV = false, nowMs = 8500L))
+    fun manualPtzPausesTracking() {
+        val tracker = AutoTracker(manualPauseMs = 5000L)
+        tracker.evaluate(listOf(personAt(0.15f, 0.50f)), flipH = false, flipV = false, nowMs = 2000L)
+        assertTrue(tracker.notifyManualPtz(nowMs = 3000L))
+        assertEquals(
+            TrackingCommand.None,
+            tracker.evaluate(listOf(personAt(0.15f, 0.50f)), flipH = false, flipV = false, nowMs = 6000L)
+        )
+        val resumed = tracker.evaluate(listOf(personAt(0.15f, 0.50f)), flipH = false, flipV = false, nowMs = 8500L)
+        assertTrue(resumed is TrackingCommand.Start)
     }
 }

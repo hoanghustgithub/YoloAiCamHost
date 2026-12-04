@@ -86,6 +86,62 @@ class DahuaDvripPtzClient {
     private var input: DataInputStream? = null
     private var output: BufferedOutputStream? = null
     private var connectedKey: String? = null
+    private var activeDirection: PtzDirection? = null
+    private var activeSpeed: Int = 0
+
+    @Synchronized
+    fun startContinuous(cfg: DahuaConfig, direction: PtzDirection, speed: Int): Boolean {
+        if (!cfg.isConfigured()) return false
+        val clampedSpeed = speed.coerceIn(1, 8)
+        if (activeDirection == direction && activeSpeed == clampedSpeed && socket?.isClosed == false) {
+            return true
+        }
+        val key = "${cfg.ip.trim()}:${cfg.ptzPort}|${cfg.username.trim()}|${cfg.password}"
+        for (attempt in 1..2) {
+            try {
+                if (socket == null || socket?.isClosed == true || connectedKey != key) {
+                    close()
+                    connectAndLogin(cfg.ip.trim(), cfg.ptzPort, cfg.username.trim(), cfg.password)
+                    connectedKey = key
+                }
+                val out = output ?: throw IllegalStateException("Chưa kết nối 37777")
+                val ch = (cfg.channel - 1).coerceAtLeast(0)
+                activeDirection?.let { prev ->
+                    if (prev != direction) {
+                        out.write(DvripCodec.ptzPacket(ch, DvripCodec.directionToAction(prev), speed = 0, stop = true))
+                    }
+                }
+                val action = DvripCodec.directionToAction(direction)
+                out.write(DvripCodec.ptzPacket(ch, action, speed = clampedSpeed, stop = false))
+                out.flush()
+                activeDirection = direction
+                activeSpeed = clampedSpeed
+                return true
+            } catch (t: Throwable) {
+                close()
+                if (attempt == 2) {
+                    AppLogger.logError("DvripContinuousPtz", t)
+                }
+            }
+        }
+        return false
+    }
+
+    @Synchronized
+    fun stopMovement(cfg: DahuaConfig) {
+        val dir = activeDirection ?: return
+        activeDirection = null
+        activeSpeed = 0
+        if (!cfg.isConfigured()) return
+        try {
+            val out = output ?: return
+            val ch = (cfg.channel - 1).coerceAtLeast(0)
+            out.write(DvripCodec.ptzPacket(ch, DvripCodec.directionToAction(dir), speed = 0, stop = true))
+            out.flush()
+        } catch (_: Throwable) {
+            close()
+        }
+    }
 
     @Synchronized
     fun nudge(
@@ -184,5 +240,7 @@ class DahuaDvripPtzClient {
         input = null
         output = null
         connectedKey = null
+        activeDirection = null
+        activeSpeed = 0
     }
 }
