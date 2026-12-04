@@ -1,0 +1,143 @@
+package com.tontonyuta.yoloaicam
+
+import android.content.Context
+import android.util.Base64
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+
+/**
+ * Background uploader that pushes recorded MP4 clips to the user's 5TB Google Drive
+ * via a pre-configured Google Apps Script Web App URL (zero setup on Host device).
+ */
+class GoogleDriveUploader(context: Context) {
+    companion object {
+        // Pre-configured Google Apps Script Web App URL for 5TB Google Drive storage:
+        const val DEFAULT_APPS_SCRIPT_URL =
+            "https://script.google.com/macros/s/AKfycbyWV-XsV36r_nccvPJGSQv1HYpK66cw35sBUXuIydkGS9jXgR2qfTLnTb1FFl-uPCaLLA/exec"
+    }
+
+    private val prefs = context.getSharedPreferences("gdrive_prefs", Context.MODE_PRIVATE)
+    private val executor = Executors.newSingleThreadExecutor()
+    private val uploadedClips = CopyOnWriteArrayList<RecordedClip>()
+
+    fun getScriptUrl(): String {
+        val saved = prefs.getString("apps_script_url", "") ?: ""
+        return saved.ifBlank { DEFAULT_APPS_SCRIPT_URL }.trim()
+    }
+
+    fun isConfigured(): Boolean = getScriptUrl().startsWith("https://")
+
+    fun enqueueUpload(file: File) {
+        val urlStr = getScriptUrl()
+        if (!urlStr.startsWith("https://") || !file.exists()) return
+        executor.execute {
+            try {
+                uploadInternal(urlStr, file)
+            } catch (t: Throwable) {
+                AppLogger.logError("DriveUpload", t)
+            }
+        }
+    }
+
+    fun getUploadedClips(): List<RecordedClip> = uploadedClips.toList()
+
+    fun refreshRemoteClipsAsync() {
+        val urlStr = getScriptUrl()
+        if (!urlStr.startsWith("https://")) return
+        executor.execute {
+            val conn = (URL(urlStr).openConnection() as HttpURLConnection)
+            try {
+                conn.requestMethod = "GET"
+                conn.instanceFollowRedirects = true
+                conn.connectTimeout = 8000
+                conn.readTimeout = 10000
+                if (conn.responseCode !in 200..299) return@execute
+                val text = conn.inputStream.bufferedReader().use { it.readText() }
+                val arr = JSONObject(text).optJSONArray("videos") ?: return@execute
+                val list = mutableListOf<RecordedClip>()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val name = obj.optString("name")
+                    val url = obj.optString("url")
+                    if (name.isNotBlank() && url.isNotBlank()) {
+                        list.add(
+                            RecordedClip(
+                                name = name,
+                                label = obj.optString("label", name),
+                                sizeKb = obj.optLong("sizeKb", 0L),
+                                url = url
+                            )
+                        )
+                    }
+                }
+                if (list.isNotEmpty()) {
+                    uploadedClips.clear()
+                    uploadedClips.addAll(list)
+                }
+            } catch (_: Throwable) {
+            } finally {
+                conn.disconnect()
+            }
+        }
+    }
+
+    private fun uploadInternal(urlStr: String, file: File) {
+        val bytes = file.readBytes()
+        if (bytes.isEmpty()) return
+        val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+        val payload = JSONObject().apply {
+            put("filename", file.name)
+            put("mimeType", "video/mp4")
+            put("dataBase64", b64)
+        }.toString().toByteArray(Charsets.UTF_8)
+
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection)
+        try {
+            conn.requestMethod = "POST"
+            conn.doOutput = true
+            conn.instanceFollowRedirects = true
+            conn.connectTimeout = 12_000
+            conn.readTimeout = 45_000
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            conn.setFixedLengthStreamingMode(payload.size)
+            conn.outputStream.use { it.write(payload) }
+
+            val code = conn.responseCode
+            val resp = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                ?.bufferedReader()?.use { it.readText() } ?: ""
+            if (code in 200..299) {
+                val obj = JSONObject(resp)
+                if (obj.optBoolean("ok", false)) {
+                    val driveUrl = obj.optString("url", "")
+                    val sizeKb = obj.optLong("sizeKb", (bytes.size / 1024L).coerceAtLeast(1L))
+                    val clip = RecordedClip(
+                        name = file.name,
+                        label = VideoClipStorage.formatClipLabel(file.name, file.lastModified()),
+                        sizeKb = sizeKb,
+                        url = driveUrl
+                    )
+                    uploadedClips.removeAll { it.name == file.name }
+                    uploadedClips.add(0, clip)
+                    if (uploadedClips.size > 40) {
+                        uploadedClips.removeAt(uploadedClips.lastIndex)
+                    }
+                    AppLogger.log("Drive uploaded: ${file.name} (${sizeKb} KB)")
+                } else {
+                    AppLogger.log("Drive upload failed: ${obj.optString("error")}")
+                }
+            } else {
+                AppLogger.log("Drive upload HTTP $code: ${resp.take(120)}")
+            }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    fun shutdown() {
+        executor.shutdownNow()
+    }
+}

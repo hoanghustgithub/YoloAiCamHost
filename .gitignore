@@ -1,0 +1,22 @@
+# Gradle & Kotlin caches
+.gradle/
+.kotlin/
+build/
+*/build/
+**/build/
+
+# Android Studio / IDE
+.idea/
+*.iml
+local.properties
+.cxx/
+
+# Built APKs & generated QR distributions
+*.apk
+*.aab
+apk-dist/
+qr_*.png
+
+# OS / Misc
+.DS_Store
+Thumbs.db
