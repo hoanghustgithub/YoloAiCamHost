@@ -15,7 +15,7 @@ import java.util.concurrent.Executors
 class CloudDirectoryClient(context: Context) {
     companion object {
         const val DEFAULT_DEVICE_ID = "YCAM-HOME01"
-        const val DEFAULT_DIRECTORY_URL = ""
+        const val DEFAULT_DIRECTORY_URL = "https://yoloaicam.hoang-th237337.workers.dev"
     }
 
     private val prefs = context.getSharedPreferences("cloud_dir_prefs", Context.MODE_PRIVATE)
