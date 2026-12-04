@@ -18,4 +18,13 @@ class AppUpdaterTest {
         assertTrue(UpdateMetadataParser.isUpdateAvailable(info.versionCode, 2L))
         assertFalse(UpdateMetadataParser.isUpdateAvailable(info.versionCode, 3L))
     }
+
+    @Test
+    fun parse_selectsHostOrViewerApkFile() {
+        val json = """{"versionCode": 45, "versionName": "4.3.1", "hostApkFile": "host-debug.apk", "viewerApkFile": "viewer-debug.apk"}"""
+        val hostInfo = UpdateMetadataParser.parse(json, isViewer = false)
+        val viewerInfo = UpdateMetadataParser.parse(json, isViewer = true)
+        assertEquals("host-debug.apk", hostInfo!!.apkFileName)
+        assertEquals("viewer-debug.apk", viewerInfo!!.apkFileName)
+    }
 }

@@ -20,16 +20,24 @@ object UpdateMetadataParser {
     private val codeRegex = Regex(""""versionCode"\s*:\s*(\d+)""")
     private val nameRegex = Regex(""""versionName"\s*:\s*"([^"]+)"""")
     private val apkRegex = Regex(""""apkFile"\s*:\s*"([^"]+)"""")
+    private val hostApkRegex = Regex(""""hostApkFile"\s*:\s*"([^"]+)"""")
+    private val viewerApkRegex = Regex(""""viewerApkFile"\s*:\s*"([^"]+)"""")
 
-    fun parse(jsonText: String): RemoteVersionInfo? {
+    fun parse(jsonText: String, isViewer: Boolean = false): RemoteVersionInfo? {
         val code = codeRegex.find(jsonText)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: return null
         if (code <= 0L) return null
         val name = nameRegex.find(jsonText)?.groupValues?.getOrNull(1) ?: code.toString()
-        val apk = apkRegex.find(jsonText)?.groupValues?.getOrNull(1) ?: "app-debug.apk"
+        val specificApk = if (isViewer) {
+            viewerApkRegex.find(jsonText)?.groupValues?.getOrNull(1)
+        } else {
+            hostApkRegex.find(jsonText)?.groupValues?.getOrNull(1)
+        }
+        val fallbackApk = apkRegex.find(jsonText)?.groupValues?.getOrNull(1)
+            ?: if (isViewer) "viewer-debug.apk" else "host-debug.apk"
         return RemoteVersionInfo(
             versionCode = code,
             versionName = name,
-            apkFileName = apk
+            apkFileName = specificApk ?: fallbackApk
         )
     }
 
@@ -40,14 +48,22 @@ object UpdateMetadataParser {
 
 class AppUpdater(private val context: Context) {
     companion object {
-        const val DEFAULT_SERVER_URL = "http://192.168.1.77:8765"
+        const val DEFAULT_SERVER_URL =
+            "https://github.com/hoanghustgithub/YoloAiCam-Releases/releases/latest/download"
+        private const val LEGACY_LOCAL_URL = "http://192.168.1.77:8765"
     }
 
     private val prefs = context.getSharedPreferences("updater_prefs", Context.MODE_PRIVATE)
     private val executor = Executors.newSingleThreadExecutor()
+    private val isViewerApp: Boolean = context.packageName.endsWith(".viewer")
 
     fun getServerUrl(): String {
-        return prefs.getString("server_url", DEFAULT_SERVER_URL) ?: DEFAULT_SERVER_URL
+        val saved = prefs.getString("server_url", null)
+        return if (saved.isNullOrBlank() || saved == LEGACY_LOCAL_URL) {
+            DEFAULT_SERVER_URL
+        } else {
+            saved
+        }
     }
 
     fun saveServerUrl(url: String) {
@@ -77,7 +93,7 @@ class AppUpdater(private val context: Context) {
         executor.execute {
             try {
                 val versionJson = fetchText("$baseUrl/version.json")
-                val remote = UpdateMetadataParser.parse(versionJson)
+                val remote = UpdateMetadataParser.parse(versionJson, isViewer = isViewerApp)
                     ?: throw IllegalStateException("Không đọc được version.json")
                 val (localCode, localName) = getCurrentVersion()
                 if (UpdateMetadataParser.isUpdateAvailable(remote.versionCode, localCode)) {
@@ -103,7 +119,7 @@ class AppUpdater(private val context: Context) {
             try {
                 onStatus("Đang kiểm tra phiên bản từ $baseUrl...")
                 val versionJson = fetchText("$baseUrl/version.json")
-                val remote = UpdateMetadataParser.parse(versionJson)
+                val remote = UpdateMetadataParser.parse(versionJson, isViewer = isViewerApp)
                     ?: throw IllegalStateException("Không đọc được version.json")
 
                 val (localCode, localName) = getCurrentVersion()
@@ -145,8 +161,10 @@ class AppUpdater(private val context: Context) {
 
     private fun fetchText(urlStr: String): String {
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 6000
-            readTimeout = 6000
+            instanceFollowRedirects = true
+            connectTimeout = 8000
+            readTimeout = 8000
+            setRequestProperty("User-Agent", "YoloAiCam/1.0")
         }
         try {
             if (conn.responseCode !in 200..299) {
@@ -160,8 +178,10 @@ class AppUpdater(private val context: Context) {
 
     private fun downloadFile(urlStr: String, dest: File, onProgress: (Int) -> Unit) {
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 8000
-            readTimeout = 20000
+            instanceFollowRedirects = true
+            connectTimeout = 10000
+            readTimeout = 30000
+            setRequestProperty("User-Agent", "YoloAiCam/1.0")
         }
         try {
             if (conn.responseCode !in 200..299) {
