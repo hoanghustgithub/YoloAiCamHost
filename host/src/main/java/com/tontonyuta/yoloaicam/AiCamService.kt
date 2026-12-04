@@ -95,6 +95,7 @@ class AiCamService : LifecycleService(), RemoteControlListener, RemoteTunnelList
     private val jpegEncoder = FrameJpegEncoder()
     private val talkPlayer = TalkAudioPlayer()
     private val ptzClient = DahuaDvripPtzClient()
+    private val autoTracker = AutoTracker()
     private val ptzExecutor = Executors.newSingleThreadExecutor()
     private var heartbeatExecutor: ScheduledExecutorService? = null
     private var connectivityManager: ConnectivityManager? = null
@@ -126,6 +127,10 @@ class AiCamService : LifecycleService(), RemoteControlListener, RemoteTunnelList
 
     @Volatile
     var roiZoomEnabled: Boolean = false
+        private set
+
+    @Volatile
+    var autoTrackEnabled: Boolean = true
         private set
 
     @Volatile
@@ -716,6 +721,17 @@ class AiCamService : LifecycleService(), RemoteControlListener, RemoteTunnelList
         lastDetections = detResults
         lastPoses = poseResults
 
+        if (cameraSource == CameraSource.DAHUA && autoTrackEnabled && detResults.isNotEmpty()) {
+            autoTracker.evaluate(detResults, flipHorizontal, flipVertical, now)?.let { move ->
+                ptzExecutor.execute {
+                    val activeCfg = dahuaFetcher.resolveReachableConfig()
+                    if (activeCfg.isConfigured()) {
+                        ptzClient.nudge(activeCfg, move.direction, move.speed, move.durationMs)
+                    }
+                }
+            }
+        }
+
         val totalObjects = detResults.size
         videoClipRecorder.onFrame(bitmap, hasActivity = hasMotion || totalObjects > 0)
         val triggerAlert = totalObjects > 0 && (now - lastAlertMs > 5000L)
@@ -825,6 +841,7 @@ class AiCamService : LifecycleService(), RemoteControlListener, RemoteTunnelList
     override fun getFlipState(): Pair<Boolean, Boolean> = Pair(flipVertical, flipHorizontal)
 
     override fun onMovePtz(direction: PtzDirection, callback: ((Boolean, String) -> Unit)?) {
+        autoTracker.notifyManualPtz()
         ptzExecutor.execute {
             val activeCfg = dahuaFetcher.resolveReachableConfig()
             val result = ptzClient.nudge(activeCfg, direction)
@@ -967,6 +984,14 @@ class AiCamService : LifecycleService(), RemoteControlListener, RemoteTunnelList
     }
 
     override fun getRecordedClipFile(name: String): java.io.File? = videoClipRecorder.getClipFile(name)
+
+    override fun onToggleAutoTracking(): Boolean {
+        autoTrackEnabled = !autoTrackEnabled
+        AppLogger.log("Auto-Tracking toggled: $autoTrackEnabled")
+        return autoTrackEnabled
+    }
+
+    override fun isAutoTrackingEnabled(): Boolean = autoTrackEnabled
 
     fun onRemoteSetWebPin(pin: String?): Boolean {
         webAuthManager.setPin(pin)

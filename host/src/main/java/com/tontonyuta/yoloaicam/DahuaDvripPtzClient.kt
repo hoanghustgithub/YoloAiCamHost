@@ -88,7 +88,12 @@ class DahuaDvripPtzClient {
     private var connectedKey: String? = null
 
     @Synchronized
-    fun nudge(cfg: DahuaConfig, direction: PtzDirection): Pair<Boolean, String> {
+    fun nudge(
+        cfg: DahuaConfig,
+        direction: PtzDirection,
+        speed: Int = 5,
+        durationMs: Long = 280L
+    ): Pair<Boolean, String> {
         if (!cfg.isConfigured()) {
             return false to "Chưa cấu hình IP/Mật khẩu Dahua"
         }
@@ -104,9 +109,9 @@ class DahuaDvripPtzClient {
                 val action = DvripCodec.directionToAction(direction)
                 val ch = (cfg.channel - 1).coerceAtLeast(0)
 
-                out.write(DvripCodec.ptzPacket(ch, action, speed = 5, stop = false))
+                out.write(DvripCodec.ptzPacket(ch, action, speed = speed.coerceIn(1, 8), stop = false))
                 out.flush()
-                Thread.sleep(280)
+                Thread.sleep(durationMs.coerceIn(80L, 600L))
                 out.write(DvripCodec.ptzPacket(ch, action, speed = 0, stop = true))
                 out.flush()
                 return true to "Đã xoay ${direction.label}"

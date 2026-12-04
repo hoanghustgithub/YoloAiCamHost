@@ -36,7 +36,8 @@ data class HostStatus(
     val flipH: Boolean,
     val roiZoom: Boolean,
     val alerts: List<String>,
-    val remoteUrl: String = ""
+    val remoteUrl: String = "",
+    val autoTrack: Boolean = true
 )
 
 /**
@@ -171,7 +172,8 @@ class HostApiClient {
                 flipH = obj.optBoolean("flipH", false),
                 roiZoom = obj.optBoolean("roiZoom", false),
                 alerts = alerts,
-                remoteUrl = obj.optString("remoteUrl", "").trim().trimEnd('/')
+                remoteUrl = obj.optString("remoteUrl", "").trim().trimEnd('/'),
+                autoTrack = obj.optBoolean("autoTrack", true)
             )
         } catch (_: Throwable) {
             null

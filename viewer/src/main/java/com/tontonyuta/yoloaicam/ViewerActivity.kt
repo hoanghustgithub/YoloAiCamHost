@@ -327,6 +327,7 @@ class ViewerActivity : AppCompatActivity() {
     private fun showOptionsMenu() {
         val st = latestStatus
         val items = arrayOf(
+            "🎯 Tự xoay theo người" + if (st?.autoTrack != false) " (Đang bật)" else " (Đang tắt)",
             "🔄 Lật hình dọc" + if (st?.flipV == true) " (Đang bật)" else "",
             "↔️ Lật hình ngang" + if (st?.flipH == true) " (Đang bật)" else "",
             "🔍 Phóng to trung tâm" + if (st?.roiZoom == true) " (Đang bật)" else "",
@@ -337,11 +338,12 @@ class ViewerActivity : AppCompatActivity() {
             .setTitle("Tùy chọn Camera")
             .setItems(items) { _, which ->
                 when (which) {
-                    0 -> sendCmd("/api/toggle-flip-v")
-                    1 -> sendCmd("/api/toggle-flip-h")
-                    2 -> sendCmd("/api/toggle-roi")
-                    3 -> sendCmd("/api/toggle-power")
-                    4 -> showConnectDialog()
+                    0 -> sendCmd("/api/toggle-autotracking")
+                    1 -> sendCmd("/api/toggle-flip-v")
+                    2 -> sendCmd("/api/toggle-flip-h")
+                    3 -> sendCmd("/api/toggle-roi")
+                    4 -> sendCmd("/api/toggle-power")
+                    5 -> showConnectDialog()
                 }
             }
             .setNegativeButton("Đóng", null)

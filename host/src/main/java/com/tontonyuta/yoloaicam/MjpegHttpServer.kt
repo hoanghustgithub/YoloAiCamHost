@@ -46,6 +46,8 @@ interface RemoteControlListener {
     fun getRemoteUrl(): String = ""
     fun listRecordedClips(): List<RecordedClip> = emptyList()
     fun getRecordedClipFile(name: String): java.io.File? = null
+    fun onToggleAutoTracking(): Boolean = true
+    fun isAutoTrackingEnabled(): Boolean = true
 }
 
 class MjpegHttpServer(
@@ -296,6 +298,10 @@ class MjpegHttpServer(
                 }
                 method == "POST" && path.startsWith("/api/toggle-roi") -> {
                     remoteListener?.onToggleRoiZoom()
+                    serveStatus(out)
+                }
+                method == "POST" && path.startsWith("/api/toggle-autotracking") -> {
+                    remoteListener?.onToggleAutoTracking()
                     serveStatus(out)
                 }
                 method == "POST" && path.startsWith("/api/toggle-ai-mode") -> {
@@ -657,8 +663,9 @@ class MjpegHttpServer(
         }
         val pinEnabled = authManager?.isPinEnabled() ?: false
         val roiZoom = remoteListener?.isRoiZoomEnabled() ?: false
+        val autoTrack = remoteListener?.isAutoTrackingEnabled() ?: true
         val remoteUrl = remoteListener?.getRemoteUrl() ?: ""
-        val json = """{"objects":${currentObjects.get()},"alertCount":${alertCount.get()},"lastAlert":"${escapeJson(lastAlertTime.get())}","fps":"${escapeJson(currentFps.get())}","state":"${escapeJson(motionState.get())}","personOnly":${state.first},"scanModeLabel":"${escapeJson(state.second)}","aiModeLabel":"${escapeJson(aiModeLabel)}","backgroundEnabled":$bgEnabled,"battery":"${escapeJson(battery)}","sourceLabel":"${escapeJson(sourceLabel)}","qualityLabel":"${escapeJson(qualityLabel)}","flipV":${flip.first},"flipH":${flip.second},"telegramEnabled":${tg.first},"telegramConfigured":${tg.second},"pinEnabled":$pinEnabled,"roiZoom":$roiZoom,"remoteUrl":"${escapeJson(remoteUrl)}","alerts":[$alertTimes]}"""
+        val json = """{"objects":${currentObjects.get()},"alertCount":${alertCount.get()},"lastAlert":"${escapeJson(lastAlertTime.get())}","fps":"${escapeJson(currentFps.get())}","state":"${escapeJson(motionState.get())}","personOnly":${state.first},"scanModeLabel":"${escapeJson(state.second)}","aiModeLabel":"${escapeJson(aiModeLabel)}","backgroundEnabled":$bgEnabled,"battery":"${escapeJson(battery)}","sourceLabel":"${escapeJson(sourceLabel)}","qualityLabel":"${escapeJson(qualityLabel)}","flipV":${flip.first},"flipH":${flip.second},"telegramEnabled":${tg.first},"telegramConfigured":${tg.second},"pinEnabled":$pinEnabled,"roiZoom":$roiZoom,"autoTrack":$autoTrack,"remoteUrl":"${escapeJson(remoteUrl)}","alerts":[$alertTimes]}"""
             .toByteArray(Charsets.UTF_8)
         val headers = "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${json.size}\r\nConnection: close\r\n\r\n"
         out.write(headers.toByteArray(Charsets.UTF_8))
