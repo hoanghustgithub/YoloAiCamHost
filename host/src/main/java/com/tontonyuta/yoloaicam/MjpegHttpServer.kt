@@ -48,6 +48,7 @@ interface RemoteControlListener {
     fun getRecordedClipFile(name: String): java.io.File? = null
     fun onToggleAutoTracking(): Boolean = true
     fun isAutoTrackingEnabled(): Boolean = true
+    fun onSetHomePreset(): Boolean = false
 }
 
 class MjpegHttpServer(
@@ -270,7 +271,7 @@ class MjpegHttpServer(
 
             when {
                 path.startsWith("/stream") -> {
-                    try { s.sendBufferSize = 32768 } catch (_: Throwable) {}
+                    try { s.sendBufferSize = 262144 } catch (_: Throwable) {}
                     serveStream(out, isRemoteProxy)
                 }
                 path.startsWith("/latest.jpg") -> serveJpeg(out, latestFrame.get())
@@ -302,6 +303,10 @@ class MjpegHttpServer(
                 }
                 method == "POST" && path.startsWith("/api/toggle-autotracking") -> {
                     remoteListener?.onToggleAutoTracking()
+                    serveStatus(out)
+                }
+                method == "POST" && path.startsWith("/api/set-home-preset") -> {
+                    remoteListener?.onSetHomePreset()
                     serveStatus(out)
                 }
                 method == "POST" && path.startsWith("/api/toggle-ai-mode") -> {

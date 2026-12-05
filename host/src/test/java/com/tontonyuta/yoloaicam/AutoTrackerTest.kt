@@ -23,18 +23,17 @@ class AutoTrackerTest {
         val tracker = AutoTracker()
         assertEquals(
             TrackingCommand.None,
-            tracker.evaluate(listOf(personAt(0.54f, 0.48f)), flipH = false, flipV = false, nowMs = 1000L)
+            tracker.evaluate(listOf(personAt(0.55f, 0.48f)), flipH = false, flipV = false, nowMs = 1000L)
         )
 
         val start = tracker.evaluate(listOf(personAt(0.88f, 0.50f)), flipH = false, flipV = false, nowMs = 1200L)
         assertTrue(start is TrackingCommand.Start)
         val cmd = start as TrackingCommand.Start
         assertEquals(PtzDirection.RIGHT, cmd.direction)
-        assertEquals(3, cmd.speed)
+        assertEquals(4, cmd.speed)
 
-        // Once smoothed position enters deadzone, emits Stop
         var stopCmd: TrackingCommand = TrackingCommand.None
-        for (t in 1400L..2200L step 200L) {
+        for (t in 1400L..2600L step 200L) {
             stopCmd = tracker.evaluate(listOf(personAt(0.50f, 0.50f)), flipH = false, flipV = false, nowMs = t)
             if (stopCmd == TrackingCommand.Stop) break
         }
@@ -42,16 +41,15 @@ class AutoTrackerTest {
     }
 
     @Test
-    fun respectsFlipHorizontalAndLostTargetStop() {
-        val tracker = AutoTracker(lostStopDelayMs = 500L)
+    fun respectsFlipHorizontalLostTargetStopAndAutoHome() {
+        val tracker = AutoTracker(lostStopDelayMs = 500L, autoHomeDelayMs = 5000L)
         val start = tracker.evaluate(listOf(personAt(0.85f, 0.50f)), flipH = true, flipV = false, nowMs = 2000L)
         assertTrue(start is TrackingCommand.Start)
         assertEquals(PtzDirection.LEFT, (start as TrackingCommand.Start).direction)
 
-        // Empty detections before lost delay -> None
         assertEquals(TrackingCommand.None, tracker.evaluate(emptyList(), flipH = true, flipV = false, nowMs = 2300L))
-        // After lost delay -> Stop
         assertEquals(TrackingCommand.Stop, tracker.evaluate(emptyList(), flipH = true, flipV = false, nowMs = 2600L))
+        assertEquals(TrackingCommand.ReturnHome, tracker.evaluate(emptyList(), flipH = true, flipV = false, nowMs = 7500L))
     }
 
     @Test

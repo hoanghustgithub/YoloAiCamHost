@@ -95,6 +95,7 @@ class AiCamService : LifecycleService(), RemoteControlListener, RemoteTunnelList
     private val jpegEncoder = FrameJpegEncoder()
     private val talkPlayer = TalkAudioPlayer()
     private val ptzClient = DahuaDvripPtzClient()
+    private val onvifPtzClient = OnvifPtzClient()
     private val autoTracker = AutoTracker()
     private val ptzExecutor = Executors.newSingleThreadExecutor()
     private var heartbeatExecutor: ScheduledExecutorService? = null
@@ -695,6 +696,9 @@ class AiCamService : LifecycleService(), RemoteControlListener, RemoteTunnelList
 
         if (!hasMotion) {
             val activeCount = lastDetections.size
+            if (cameraSource == CameraSource.DAHUA && autoTrackEnabled) {
+                handleAutoTrackCommand(autoTracker.evaluate(emptyList(), flipHorizontal, flipVertical, now))
+            }
             val snapCb = pendingSnapshotCallback.getAndSet(null)
             if (snapCb != null || (httpServer.hasActiveStreamClients() && jpegEncoder.shouldEncodeStream(now))) {
                 val annotated = OverlayView.drawResultsOnBitmap(bitmap, lastDetections, emptyList())
@@ -727,23 +731,7 @@ class AiCamService : LifecycleService(), RemoteControlListener, RemoteTunnelList
         lastPoses = poseResults
 
         if (cameraSource == CameraSource.DAHUA && autoTrackEnabled) {
-            when (val cmd = autoTracker.evaluate(detResults, flipHorizontal, flipVertical, now)) {
-                is TrackingCommand.Start -> {
-                    ptzExecutor.execute {
-                        val activeCfg = dahuaFetcher.resolveReachableConfig()
-                        if (activeCfg.isConfigured()) {
-                            ptzClient.startContinuous(activeCfg, cmd.direction, cmd.speed)
-                        }
-                    }
-                }
-                TrackingCommand.Stop -> {
-                    ptzExecutor.execute {
-                        val activeCfg = dahuaFetcher.resolveReachableConfig()
-                        ptzClient.stopMovement(activeCfg)
-                    }
-                }
-                TrackingCommand.None -> Unit
-            }
+            handleAutoTrackCommand(autoTracker.evaluate(detResults, flipHorizontal, flipVertical, now))
         }
 
         val totalObjects = detResults.size
@@ -1008,6 +996,47 @@ class AiCamService : LifecycleService(), RemoteControlListener, RemoteTunnelList
         }
         AppLogger.log("Auto-Tracking toggled: $autoTrackEnabled")
         return autoTrackEnabled
+    }
+
+    private fun handleAutoTrackCommand(cmd: TrackingCommand) {
+        when (cmd) {
+            is TrackingCommand.Start -> {
+                ptzExecutor.execute {
+                    val activeCfg = dahuaFetcher.resolveReachableConfig()
+                    if (activeCfg.isConfigured()) {
+                        ptzClient.startContinuous(activeCfg, cmd.direction, cmd.speed)
+                    }
+                }
+            }
+            TrackingCommand.Stop -> {
+                ptzExecutor.execute {
+                    ptzClient.stopMovement(dahuaFetcher.resolveReachableConfig())
+                }
+            }
+            TrackingCommand.ReturnHome -> {
+                ptzExecutor.execute {
+                    val activeCfg = dahuaFetcher.resolveReachableConfig()
+                    if (activeCfg.isConfigured()) {
+                        ptzClient.stopMovement(activeCfg)
+                        onvifPtzClient.gotoPreset(activeCfg, "1")
+                        autoTracker.markAtHome()
+                    }
+                }
+            }
+            TrackingCommand.None -> Unit
+        }
+    }
+
+    override fun onSetHomePreset(): Boolean {
+        ptzExecutor.execute {
+            val activeCfg = dahuaFetcher.resolveReachableConfig()
+            if (activeCfg.isConfigured()) {
+                val ok = onvifPtzClient.setPreset(activeCfg, "1")
+                if (ok) autoTracker.markAtHome()
+                AppLogger.log("Set Home Preset 1: $ok")
+            }
+        }
+        return true
     }
 
     override fun isAutoTrackingEnabled(): Boolean = autoTrackEnabled

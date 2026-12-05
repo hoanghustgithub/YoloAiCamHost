@@ -83,6 +83,38 @@ object OnvifSoapBuilder {
             </s:Envelope>
         """.trimIndent()
     }
+
+    fun buildPresetEnvelope(
+        actionName: String, // "GotoPreset" or "SetPreset"
+        username: String,
+        passwordDigest: String,
+        nonceBase64: String,
+        createdUtc: String,
+        profileToken: String,
+        presetToken: String
+    ): String {
+        return """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope">
+              <s:Header>
+                <wsse:Security s:mustUnderstand="1" xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd" xmlns:wsu="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd">
+                  <wsse:UsernameToken>
+                    <wsse:Username>$username</wsse:Username>
+                    <wsse:Password Type="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0#PasswordDigest">$passwordDigest</wsse:Password>
+                    <wsse:Nonce EncodingType="http://docs.oasis-open.org/wss/2004/01/oasis-open.org/wss/2004/01/oasis-200401-wss-soap-message-security-1.0#Base64Binary">$nonceBase64</wsse:Nonce>
+                    <wsu:Created>$createdUtc</wsu:Created>
+                  </wsse:UsernameToken>
+                </wsse:Security>
+              </s:Header>
+              <s:Body>
+                <$actionName xmlns="http://www.onvif.org/ver20/ptz/wsdl">
+                  <ProfileToken>$profileToken</ProfileToken>
+                  <PresetToken>$presetToken</PresetToken>
+                </$actionName>
+              </s:Body>
+            </s:Envelope>
+        """.trimIndent()
+    }
 }
 
 class OnvifPtzClient {
@@ -115,6 +147,24 @@ class OnvifPtzClient {
         } catch (t: Throwable) {
             AppLogger.logError("OnvifPtz", t)
             false to "Lỗi PTZ: ${t.message}"
+        }
+    }
+
+    fun setPreset(cfg: DahuaConfig, presetToken: String = "1"): Boolean = sendPreset("SetPreset", cfg, presetToken)
+
+    fun gotoPreset(cfg: DahuaConfig, presetToken: String = "1"): Boolean = sendPreset("GotoPreset", cfg, presetToken)
+
+    private fun sendPreset(action: String, cfg: DahuaConfig, presetToken: String): Boolean {
+        if (!cfg.isConfigured()) return false
+        val ptzUrl = "http://${cfg.ip.trim()}:${cfg.port}/onvif/ptz_service"
+        return try {
+            val (_, nonceB64, created, digest) = createAuth(cfg.password)
+            val xml = OnvifSoapBuilder.buildPresetEnvelope(
+                action, cfg.username.trim(), digest, nonceB64, created, "MediaProfile000", presetToken
+            )
+            postSoap(ptzUrl, xml).first
+        } catch (_: Throwable) {
+            false
         }
     }
 

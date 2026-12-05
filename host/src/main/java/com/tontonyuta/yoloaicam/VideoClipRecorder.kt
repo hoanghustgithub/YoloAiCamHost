@@ -107,9 +107,10 @@ class VideoClipRecorder(
     private var lastActivityMs = 0L
 
     companion object {
-        private const val MAX_CLIP_DURATION_MS = 20_000L
-        private const val IDLE_STOP_MS = 4_500L
+        private const val MAX_CLIP_DURATION_MS = 120_000L
+        private const val IDLE_STOP_MS = 15_000L
         private const val MIN_FRAME_INTERVAL_MS = 95L
+        private const val MAX_CLIP_BYTES = 26L * 1024L * 1024L
     }
 
     fun onFrame(bitmap: Bitmap, hasActivity: Boolean) {
@@ -159,11 +160,12 @@ class VideoClipRecorder(
     }
 
     private fun encodeBitmapInternal(bitmap: Bitmap, nowMs: Long) {
-        val targetW = ((bitmap.width.coerceAtMost(1920)) / 2) * 2
-        val targetH = ((bitmap.height.coerceAtMost(1080)) / 2) * 2
+        val targetW = ((bitmap.width.coerceAtMost(1280)) / 2) * 2
+        val targetH = ((bitmap.height.coerceAtMost(720)) / 2) * 2
         if (targetW < 64 || targetH < 64) return
 
-        if (active.get() && (nowMs - clipStartMs >= MAX_CLIP_DURATION_MS || targetW != encW || targetH != encH)) {
+        val fileTooLarge = (tempFile?.length() ?: 0L) >= MAX_CLIP_BYTES
+        if (active.get() && (nowMs - clipStartMs >= MAX_CLIP_DURATION_MS || fileTooLarge || targetW != encW || targetH != encH)) {
             finishCurrentClip()
         }
 
@@ -189,7 +191,7 @@ class VideoClipRecorder(
 
             val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                setInteger(MediaFormat.KEY_BIT_RATE, 2_500_000)
+                setInteger(MediaFormat.KEY_BIT_RATE, 1_400_000)
                 setInteger(MediaFormat.KEY_FRAME_RATE, 10)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
             }

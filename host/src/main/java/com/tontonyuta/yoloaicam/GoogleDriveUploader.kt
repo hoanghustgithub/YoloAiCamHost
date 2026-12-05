@@ -35,10 +35,21 @@ class GoogleDriveUploader(context: Context) {
         val urlStr = getScriptUrl()
         if (!urlStr.startsWith("https://") || !file.exists()) return
         executor.execute {
-            try {
-                uploadInternal(urlStr, file)
-            } catch (t: Throwable) {
-                AppLogger.logError("DriveUpload", t)
+            val delays = longArrayOf(5_000L, 15_000L)
+            for (attempt in 0..delays.size) {
+                try {
+                    if (!file.exists()) return@execute
+                    if (uploadInternal(urlStr, file)) return@execute
+                } catch (t: Throwable) {
+                    AppLogger.logError("DriveUpload(try=${attempt + 1})", t)
+                }
+                if (attempt < delays.size) {
+                    try {
+                        Thread.sleep(delays[attempt])
+                    } catch (_: InterruptedException) {
+                        return@execute
+                    }
+                }
             }
         }
     }
@@ -85,9 +96,9 @@ class GoogleDriveUploader(context: Context) {
         }
     }
 
-    private fun uploadInternal(urlStr: String, file: File) {
+    private fun uploadInternal(urlStr: String, file: File): Boolean {
         val bytes = file.readBytes()
-        if (bytes.isEmpty()) return
+        if (bytes.isEmpty()) return true
         val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
         val payload = JSONObject().apply {
             put("filename", file.name)
@@ -126,12 +137,14 @@ class GoogleDriveUploader(context: Context) {
                         uploadedClips.removeAt(uploadedClips.lastIndex)
                     }
                     AppLogger.log("Drive uploaded: ${file.name} (${sizeKb} KB)")
+                    return true
                 } else {
                     AppLogger.log("Drive upload failed: ${obj.optString("error")}")
                 }
             } else {
                 AppLogger.log("Drive upload HTTP $code: ${resp.take(120)}")
             }
+            return false
         } finally {
             conn.disconnect()
         }

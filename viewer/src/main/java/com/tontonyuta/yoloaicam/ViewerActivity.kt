@@ -9,6 +9,7 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.widget.Button
@@ -82,6 +83,14 @@ class ViewerActivity : AppCompatActivity() {
         }
     }
 
+    private val notifPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted && ViewerNotificationHelper.isAlertsEnabled(this)) {
+            startAlertService()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_viewer)
@@ -129,6 +138,23 @@ class ViewerActivity : AppCompatActivity() {
         btnRotate.setOnClickListener { toggleScreenOrientation() }
         btnAlerts.setOnClickListener { showAlertsDialog() }
         applyOrientationUi(resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
+        ensureNotificationSetup()
+    }
+
+    private fun ensureNotificationSetup() {
+        ViewerNotificationHelper.ensureChannels(this)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else if (ViewerNotificationHelper.isAlertsEnabled(this)) {
+            startAlertService()
+        }
+    }
+
+    private fun startAlertService() {
+        val intent = Intent(this, ViewerAlertService::class.java)
+        ContextCompat.startForegroundService(this, intent)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -257,6 +283,7 @@ class ViewerActivity : AppCompatActivity() {
                     val st = apiClient.fetchStatus(base, pin)
                     if (st != null) {
                         latestStatus = st
+                        ViewerNotificationHelper.notifyIfNewAlert(this, st)
                         if (st.remoteUrl.isNotBlank()) {
                             val cur = roleManager.getHostConnection()
                             if (cur.remoteUrl != st.remoteUrl) {
@@ -326,8 +353,11 @@ class ViewerActivity : AppCompatActivity() {
 
     private fun showOptionsMenu() {
         val st = latestStatus
+        val alertsOn = ViewerNotificationHelper.isAlertsEnabled(this)
         val items = arrayOf(
+            "🔔 Thông báo trực tiếp" + if (alertsOn) " (Đang bật)" else " (Đang tắt)",
             "🎯 Tự xoay theo người" + if (st?.autoTrack != false) " (Đang bật)" else " (Đang tắt)",
+            "🏠 Đặt góc hiện tại làm góc chính (Home)",
             "🔄 Lật hình dọc" + if (st?.flipV == true) " (Đang bật)" else "",
             "↔️ Lật hình ngang" + if (st?.flipH == true) " (Đang bật)" else "",
             "🔍 Phóng to trung tâm" + if (st?.roiZoom == true) " (Đang bật)" else "",
@@ -338,12 +368,27 @@ class ViewerActivity : AppCompatActivity() {
             .setTitle("Tùy chọn Camera")
             .setItems(items) { _, which ->
                 when (which) {
-                    0 -> sendCmd("/api/toggle-autotracking")
-                    1 -> sendCmd("/api/toggle-flip-v")
-                    2 -> sendCmd("/api/toggle-flip-h")
-                    3 -> sendCmd("/api/toggle-roi")
-                    4 -> sendCmd("/api/toggle-power")
-                    5 -> showConnectDialog()
+                    0 -> {
+                        val next = !alertsOn
+                        ViewerNotificationHelper.setAlertsEnabled(this, next)
+                        if (next) {
+                            ensureNotificationSetup()
+                            Toast.makeText(this, "Đã bật thông báo trực tiếp", Toast.LENGTH_SHORT).show()
+                        } else {
+                            stopService(Intent(this, ViewerAlertService::class.java))
+                            Toast.makeText(this, "Đã tắt thông báo trực tiếp", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    1 -> sendCmd("/api/toggle-autotracking")
+                    2 -> {
+                        sendCmd("/api/set-home-preset")
+                        Toast.makeText(this, "Đã lưu góc chính (Home Preset 1)", Toast.LENGTH_SHORT).show()
+                    }
+                    3 -> sendCmd("/api/toggle-flip-v")
+                    4 -> sendCmd("/api/toggle-flip-h")
+                    5 -> sendCmd("/api/toggle-roi")
+                    6 -> sendCmd("/api/toggle-power")
+                    7 -> showConnectDialog()
                 }
             }
             .setNegativeButton("Đóng", null)
