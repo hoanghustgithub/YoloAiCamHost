@@ -42,4 +42,12 @@ class VideoClipStorageTest {
         assertEquals(3, remaining.size)
         assertEquals("clip_20261204_035505.mp4", remaining.first().name)
     }
+
+    @Test
+    fun base64LengthMatchesEncodedOutputSize() {
+        assertEquals(0L, DrivePayloadHelper.base64Length(0L))
+        assertEquals(4L, DrivePayloadHelper.base64Length(1L))
+        assertEquals(4L, DrivePayloadHelper.base64Length(3L))
+        assertEquals(8L, DrivePayloadHelper.base64Length(4L))
+    }
 }

@@ -530,6 +530,105 @@ class ViewerActivity : AppCompatActivity() {
     }
 
     private fun playRemoteVideo(baseUrl: String, clip: VideoClipInfo) {
+        if (clip.url.startsWith("https://drive.google.com", ignoreCase = true)) {
+            downloadAndPlayDriveVideo(clip)
+            return
+        }
+        openVideoPlayerDialog(clip.label, Uri.parse("$baseUrl/videos/${clip.name}"))
+    }
+
+    private fun downloadAndPlayDriveVideo(clip: VideoClipInfo) {
+        val cacheDir = java.io.File(cacheDir, "video_cache").apply { mkdirs() }
+        val localFile = java.io.File(cacheDir, clip.name)
+        if (localFile.exists() && localFile.length() > 2048L) {
+            openVideoPlayerDialog(clip.label, Uri.fromFile(localFile))
+            return
+        }
+
+        val tvStatus = TextView(this).apply {
+            text = "Đang tải video từ Google Drive..."
+            setPadding(40, 28, 40, 20)
+        }
+        val cancelled = AtomicBoolean(false)
+        val progressDlg = AlertDialog.Builder(this)
+            .setTitle("▶ ${clip.label}")
+            .setView(tvStatus)
+            .setNegativeButton("Hủy") { _, _ -> cancelled.set(true) }
+            .setOnCancelListener { cancelled.set(true) }
+            .create()
+        progressDlg.show()
+
+        cmdExecutor.execute {
+            val tmpFile = java.io.File(cacheDir, "${clip.name}.tmp")
+            try {
+                val conn = (java.net.URL(clip.url).openConnection() as java.net.HttpURLConnection).apply {
+                    instanceFollowRedirects = true
+                    connectTimeout = 10_000
+                    readTimeout = 30_000
+                    setRequestProperty("User-Agent", "YoloAiCam/1.0")
+                }
+                try {
+                    if (conn.responseCode !in 200..299) {
+                        throw IllegalStateException("HTTP ${conn.responseCode}")
+                    }
+                    val total = conn.contentLengthLong
+                    var downloaded = 0L
+                    var lastPct = -1
+                    conn.inputStream.use { inp ->
+                        java.io.FileOutputStream(tmpFile).use { out ->
+                            val buf = ByteArray(16 * 1024)
+                            while (!cancelled.get()) {
+                                val n = inp.read(buf)
+                                if (n <= 0) break
+                                out.write(buf, 0, n)
+                                downloaded += n
+                                if (total > 0) {
+                                    val pct = ((downloaded * 100) / total).toInt()
+                                    if (pct != lastPct && pct % 5 == 0) {
+                                        lastPct = pct
+                                        runOnUiThread { tvStatus.text = "Đang tải video từ Drive: $pct%" }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    conn.disconnect()
+                }
+                if (cancelled.get()) {
+                    tmpFile.delete()
+                    return@execute
+                }
+                tmpFile.renameTo(localFile)
+                pruneVideoCache(cacheDir)
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        progressDlg.dismiss()
+                        openVideoPlayerDialog(clip.label, Uri.fromFile(localFile))
+                    }
+                }
+            } catch (t: Throwable) {
+                tmpFile.delete()
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        progressDlg.dismiss()
+                        // Fallback to direct URI if caching failed
+                        openVideoPlayerDialog(clip.label, Uri.parse(clip.url))
+                    }
+                }
+            }
+        }
+    }
+
+    private fun pruneVideoCache(dir: java.io.File) {
+        val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".mp4") }
+            ?.sortedByDescending { it.lastModified() } ?: return
+        if (files.size > 10) {
+            files.drop(10).forEach { it.delete() }
+        }
+    }
+
+    private fun openVideoPlayerDialog(title: String, uri: Uri) {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(16, 16, 16, 16)
@@ -543,20 +642,19 @@ class ViewerActivity : AppCompatActivity() {
         val controller = MediaController(this).apply {
             setAnchorView(videoView)
         }
-        val targetUri = if (clip.url.isNotBlank()) clip.url else "$baseUrl/videos/${clip.name}"
         videoView.setMediaController(controller)
-        videoView.setVideoURI(Uri.parse(targetUri))
+        videoView.setVideoURI(uri)
         videoView.setOnPreparedListener { mp ->
             mp.start()
         }
         videoView.setOnErrorListener { _, _, _ ->
-            Toast.makeText(this, "Không phát được video ${clip.label}", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Không phát được video $title", Toast.LENGTH_SHORT).show()
             true
         }
         box.addView(videoView)
 
         AlertDialog.Builder(this)
-            .setTitle("▶ ${clip.label}")
+            .setTitle("▶ $title")
             .setView(box)
             .setNegativeButton("Đóng") { _, _ ->
                 try {

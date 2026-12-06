@@ -58,6 +58,7 @@ class MjpegHttpServer(
 ) {
     private val running = AtomicBoolean(false)
     private val latestFrame = AtomicReference<ByteArray?>(null)
+    private val latestRemoteFrame = AtomicReference<ByteArray?>(null)
     private val alertHistory = ArrayList<AlertEntry>()
     private val currentObjects = AtomicInteger(0)
     private val alertCount = AtomicInteger(0)
@@ -67,7 +68,9 @@ class MjpegHttpServer(
     private val activeStreamClients = AtomicInteger(0)
     private val activeRemoteStreamClients = AtomicInteger(0)
     private val frameSeq = java.util.concurrent.atomic.AtomicLong(0L)
+    private val remoteFrameSeq = java.util.concurrent.atomic.AtomicLong(0L)
     private val frameLock = Object()
+    private val remoteFrameLock = Object()
 
     @Volatile
     private var adaptiveRemoteQuality = 82
@@ -76,6 +79,8 @@ class MjpegHttpServer(
     private val clientPool = Executors.newCachedThreadPool()
 
     fun hasActiveStreamClients(): Boolean = activeStreamClients.get() > 0
+
+    fun hasActiveLanStreamClients(): Boolean = (activeStreamClients.get() - activeRemoteStreamClients.get()) > 0
 
     fun hasActiveRemoteStreamClients(): Boolean = activeRemoteStreamClients.get() > 0
 
@@ -112,11 +117,23 @@ class MjpegHttpServer(
         motionState.set(stateLabel)
     }
 
-    fun updateFrame(jpegBytes: ByteArray, objectCount: Int, fps: Double, stateLabel: String, triggerAlert: Boolean) {
+    fun updateFrame(
+        jpegBytes: ByteArray,
+        objectCount: Int,
+        fps: Double,
+        stateLabel: String,
+        triggerAlert: Boolean,
+        remoteJpegBytes: ByteArray? = null
+    ) {
         latestFrame.set(jpegBytes)
         frameSeq.incrementAndGet()
         synchronized(frameLock) {
             frameLock.notifyAll()
+        }
+        latestRemoteFrame.set(remoteJpegBytes ?: jpegBytes)
+        remoteFrameSeq.incrementAndGet()
+        synchronized(remoteFrameLock) {
+            remoteFrameLock.notifyAll()
         }
         updateStatusOnly(objectCount, fps, stateLabel)
         if (triggerAlert) {
@@ -762,12 +779,14 @@ class MjpegHttpServer(
 
             var lastSentSeq = -1L
             var lastWriteAtMs = 0L
+            val targetLock = if (isRemote) remoteFrameLock else frameLock
             while (running.get()) {
-                val curSeq = frameSeq.get()
-                val frame = latestFrame.get()
+                val curSeq = if (isRemote) remoteFrameSeq.get() else frameSeq.get()
+                val frame = if (isRemote) latestRemoteFrame.get() else latestFrame.get()
                 val now = System.currentTimeMillis()
+                val minIntervalOk = !isRemote || (now - lastWriteAtMs >= 85L)
                 val keepaliveDue = frame != null && (now - lastWriteAtMs >= 2000L)
-                if (frame != null && (curSeq != lastSentSeq || keepaliveDue)) {
+                if (frame != null && ((curSeq != lastSentSeq && minIntervalOk) || keepaliveDue)) {
                     lastSentSeq = curSeq
                     lastWriteAtMs = now
                     val writeStartMs = System.currentTimeMillis()
@@ -785,8 +804,8 @@ class MjpegHttpServer(
                         }
                     }
                 } else {
-                    synchronized(frameLock) {
-                        frameLock.wait(250L)
+                    synchronized(targetLock) {
+                        targetLock.wait(250L)
                     }
                 }
             }

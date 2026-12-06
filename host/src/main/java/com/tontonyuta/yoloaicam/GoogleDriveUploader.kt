@@ -2,12 +2,23 @@ package com.tontonyuta.yoloaicam
 
 import android.content.Context
 import android.util.Base64
+import android.util.Base64OutputStream
 import org.json.JSONObject
 import java.io.File
+import java.io.FileInputStream
+import java.io.FilterOutputStream
+import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
+
+object DrivePayloadHelper {
+    fun base64Length(rawByteCount: Long): Long {
+        if (rawByteCount <= 0L) return 0L
+        return ((rawByteCount + 2L) / 3L) * 4L
+    }
+}
 
 /**
  * Background uploader that pushes recorded MP4 clips to the user's 5TB Google Drive
@@ -97,14 +108,13 @@ class GoogleDriveUploader(context: Context) {
     }
 
     private fun uploadInternal(urlStr: String, file: File): Boolean {
-        val bytes = file.readBytes()
-        if (bytes.isEmpty()) return true
-        val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-        val payload = JSONObject().apply {
-            put("filename", file.name)
-            put("mimeType", "video/mp4")
-            put("dataBase64", b64)
-        }.toString().toByteArray(Charsets.UTF_8)
+        val rawLen = file.length()
+        if (rawLen <= 0L) return true
+
+        val safeName = file.name.replace("\\", "\\\\").replace("\"", "\\\"")
+        val prefix = """{"filename":"$safeName","mimeType":"video/mp4","dataBase64":"""".toByteArray(Charsets.UTF_8)
+        val suffix = """"}""".toByteArray(Charsets.UTF_8)
+        val totalLen = prefix.size.toLong() + DrivePayloadHelper.base64Length(rawLen) + suffix.size.toLong()
 
         val conn = (URL(urlStr).openConnection() as HttpURLConnection)
         try {
@@ -112,10 +122,29 @@ class GoogleDriveUploader(context: Context) {
             conn.doOutput = true
             conn.instanceFollowRedirects = true
             conn.connectTimeout = 12_000
-            conn.readTimeout = 45_000
+            conn.readTimeout = 60_000
             conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-            conn.setFixedLengthStreamingMode(payload.size)
-            conn.outputStream.use { it.write(payload) }
+            conn.setFixedLengthStreamingMode(totalLen)
+            conn.outputStream.use { rawOut ->
+                rawOut.write(prefix)
+                val nonClosing = object : FilterOutputStream(rawOut) {
+                    override fun close() {
+                        flush()
+                    }
+                }
+                Base64OutputStream(nonClosing, Base64.NO_WRAP).use { b64Out ->
+                    FileInputStream(file).use { fis ->
+                        val buf = ByteArray(32 * 1024)
+                        while (true) {
+                            val n = fis.read(buf)
+                            if (n <= 0) break
+                            b64Out.write(buf, 0, n)
+                        }
+                    }
+                }
+                rawOut.write(suffix)
+                rawOut.flush()
+            }
 
             val code = conn.responseCode
             val resp = (if (code in 200..299) conn.inputStream else conn.errorStream)
@@ -124,7 +153,7 @@ class GoogleDriveUploader(context: Context) {
                 val obj = JSONObject(resp)
                 if (obj.optBoolean("ok", false)) {
                     val driveUrl = obj.optString("url", "")
-                    val sizeKb = obj.optLong("sizeKb", (bytes.size / 1024L).coerceAtLeast(1L))
+                    val sizeKb = obj.optLong("sizeKb", (rawLen / 1024L).coerceAtLeast(1L))
                     val clip = RecordedClip(
                         name = file.name,
                         label = VideoClipStorage.formatClipLabel(file.name, file.lastModified()),

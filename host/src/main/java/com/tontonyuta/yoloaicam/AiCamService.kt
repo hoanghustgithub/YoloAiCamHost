@@ -278,16 +278,16 @@ class AiCamService : LifecycleService(), RemoteControlListener, RemoteTunnelList
     }
 
     fun getRecommendedGrabWidth(): Int {
-        if (httpServer.hasActiveRemoteStreamClients()) {
-            return when (dahuaQuality) {
-                DahuaQuality.QHD_2K, DahuaQuality.HD_1080P -> 1280
-                DahuaQuality.SD_360P -> 640
-            }
-        }
-        if (httpServer.hasActiveStreamClients() || pendingSnapshotCallback.get() != null) {
+        if (httpServer.hasActiveLanStreamClients() || pendingSnapshotCallback.get() != null) {
             return when (dahuaQuality) {
                 DahuaQuality.QHD_2K -> 2304
                 DahuaQuality.HD_1080P -> 1920
+                DahuaQuality.SD_360P -> 640
+            }
+        }
+        if (httpServer.hasActiveRemoteStreamClients()) {
+            return when (dahuaQuality) {
+                DahuaQuality.QHD_2K, DahuaQuality.HD_1080P -> 1280
                 DahuaQuality.SD_360P -> 640
             }
         }
@@ -678,13 +678,8 @@ class AiCamService : LifecycleService(), RemoteControlListener, RemoteTunnelList
             if (jpegEncoder.shouldEncodeStream(now)) {
                 val activeCount = lastDetections.size
                 val annotated = OverlayView.drawResultsOnBitmap(bitmap, lastDetections, emptyList())
-                val jpegBytes = jpegEncoder.encode(
-                    annotated,
-                    isAlertOrTelegram = false,
-                    isRemoteStream = httpServer.hasActiveRemoteStreamClients(),
-                    remoteQuality = httpServer.getEffectiveRemoteQuality()
-                )
-                httpServer.updateFrame(jpegBytes, activeCount, lastYoloFps, "Đang quét Người", false)
+                val (lanBytes, remoteBytes) = encodeStreamDual(annotated, isAlertOrTelegram = false)
+                httpServer.updateFrame(lanBytes, activeCount, lastYoloFps, "Đang quét Người", false, remoteBytes)
             }
             return
         }
@@ -747,14 +742,9 @@ class AiCamService : LifecycleService(), RemoteControlListener, RemoteTunnelList
 
         if (needStream || needAlertOrTelegram) {
             val annotated = OverlayView.drawResultsOnBitmap(bitmap, detResults, poseResults)
-            val jpegBytes = jpegEncoder.encode(
-                annotated,
-                isAlertOrTelegram = needAlertOrTelegram,
-                isRemoteStream = httpServer.hasActiveRemoteStreamClients(),
-                remoteQuality = httpServer.getEffectiveRemoteQuality()
-            )
-            httpServer.updateFrame(jpegBytes, totalObjects, fps, "Đang quét Người", triggerAlert)
-            snapCb?.invoke(jpegBytes)
+            val (lanBytes, remoteBytes) = encodeStreamDual(annotated, isAlertOrTelegram = needAlertOrTelegram)
+            httpServer.updateFrame(lanBytes, totalObjects, fps, "Đang quét Người", triggerAlert, remoteBytes)
+            snapCb?.invoke(lanBytes)
         } else {
             httpServer.updateStatusOnly(totalObjects, fps, "Đang quét Người")
         }
@@ -1168,6 +1158,48 @@ class AiCamService : LifecycleService(), RemoteControlListener, RemoteTunnelList
         }
         cpuWakeLock = null
         wifiLock = null
+    }
+
+    private fun encodeStreamDual(annotated: Bitmap, isAlertOrTelegram: Boolean): Pair<ByteArray, ByteArray?> {
+        val hasRemote = httpServer.hasActiveRemoteStreamClients()
+        val hasLan = httpServer.hasActiveLanStreamClients()
+        if (hasRemote && !hasLan && !isAlertOrTelegram) {
+            val remoteOnly = jpegEncoder.encode(
+                annotated,
+                isAlertOrTelegram = false,
+                isRemoteStream = true,
+                remoteQuality = httpServer.getEffectiveRemoteQuality()
+            )
+            return remoteOnly to remoteOnly
+        }
+        val lanBytes = jpegEncoder.encode(annotated, isAlertOrTelegram = isAlertOrTelegram)
+        if (!hasRemote) {
+            return lanBytes to null
+        }
+        val remoteBytes = if (annotated.width > 1280) {
+            val targetH = ((1280 * annotated.height) / annotated.width).coerceAtLeast(2)
+            val scaled = Bitmap.createScaledBitmap(annotated, 1280, targetH, true)
+            try {
+                jpegEncoder.encode(
+                    scaled,
+                    isAlertOrTelegram = false,
+                    isRemoteStream = true,
+                    remoteQuality = httpServer.getEffectiveRemoteQuality()
+                )
+            } finally {
+                if (scaled !== annotated && !scaled.isRecycled) {
+                    scaled.recycle()
+                }
+            }
+        } else {
+            jpegEncoder.encode(
+                annotated,
+                isAlertOrTelegram = false,
+                isRemoteStream = true,
+                remoteQuality = httpServer.getEffectiveRemoteQuality()
+            )
+        }
+        return lanBytes to remoteBytes
     }
 
     private fun flipBitmapIfNeeded(bitmap: Bitmap): Bitmap {
