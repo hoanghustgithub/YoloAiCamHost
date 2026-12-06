@@ -6,7 +6,7 @@ import sys
 import threading
 import time
 
-os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp|fflags;nobuffer|flags;low_delay")
+os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp|fflags;nobuffer|flags;low_delay|stimeout;5000000")
 import cv2
 
 from config import HostConfig, load_config, save_config
@@ -16,6 +16,47 @@ from recorder_drive import GoogleDriveUploader, VideoClipRecorder
 from server import HostState, start_http_server
 from tracker import AutoTracker
 from tunnel_directory import LanDiscoveryResponder, RemoteTunnelRunner, get_local_ip, scan_lan_for_dahua
+
+
+class LatestFrameGrabber:
+    """Continuously drains FFmpeg RTSP frames on a dedicated thread so AI/stream always sees the newest frame."""
+
+    def __init__(self, rtsp_url: str):
+        self.cap = cv2.VideoCapture(rtsp_url, cv2.CAP_FFMPEG)
+        self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        self._lock = threading.Lock()
+        self._frame = None
+        self._last_ok_ts = time.monotonic()
+        self._running = self.cap.isOpened()
+        self._thread = None
+        if self._running:
+            self._thread = threading.Thread(target=self._loop, daemon=True)
+            self._thread.start()
+
+    def is_opened(self) -> bool:
+        return self._running
+
+    def _loop(self) -> None:
+        while self._running:
+            ok, frame = self.cap.read()
+            if not ok or frame is None:
+                self._running = False
+                break
+            with self._lock:
+                self._frame = frame
+                self._last_ok_ts = time.monotonic()
+
+    def read_latest(self):
+        with self._lock:
+            frame = self._frame
+            self._frame = None
+            return frame, self._last_ok_ts
+
+    def release(self) -> None:
+        self._running = False
+        if self._thread:
+            self._thread.join(timeout=1.5)
+        self.cap.release()
 
 
 def find_model_path(cfg: HostConfig) -> str:
@@ -160,20 +201,22 @@ def main() -> None:
     while running:
         state.remote_url = tunnel.public_url
         restart_rtsp.clear()
-        os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = "rtsp_transport;tcp|fflags;nobuffer|flags;low_delay"
-        cap = cv2.VideoCapture(cfg.rtsp_url(), cv2.CAP_FFMPEG)
-        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-        if not cap.isOpened():
+        grabber = LatestFrameGrabber(cfg.rtsp_url())
+        if not grabber.is_opened():
+            grabber.release()
             print("[RTSP] Cannot connect to Dahua, retrying in 3s...")
             time.sleep(3.0)
             continue
         print(f"[RTSP] Connected ({cfg.quality}): {cfg.dahua_ip}")
 
         while running and not restart_rtsp.is_set():
-            ok, frame = cap.read()
-            if not ok or frame is None:
-                print("[RTSP] Stream interrupted, reconnecting...")
-                break
+            frame, last_ok = grabber.read_latest()
+            if frame is None:
+                if time.monotonic() - last_ok > 10.0:
+                    print("[RTSP] Stream interrupted, reconnecting...")
+                    break
+                time.sleep(0.01)
+                continue
 
             if cfg.flip_v and cfg.flip_h:
                 frame = cv2.flip(frame, -1)
@@ -243,7 +286,7 @@ def main() -> None:
             else:
                 state.update_status_only(len(dets), last_fps, "Đang quét Người")
 
-        cap.release()
+        grabber.release()
 
     recorder.finish_current_clip()
     ptz.stop_movement()

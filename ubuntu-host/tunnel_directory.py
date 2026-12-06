@@ -149,8 +149,8 @@ class RemoteTunnelRunner:
                 ["cloudflared", "tunnel", "--url", f"http://127.0.0.1:{self.cfg.http_port}"]
                 if self.cfg.tunnel_mode == "cloudflared"
                 else [
-                    "ssh", "-o", "StrictHostKeyChecking=no", "-o", "ServerAliveInterval=20",
-                    "-o", "ServerAliveCountMax=4", "-p", "443",
+                    "ssh", "-o", "StrictHostKeyChecking=no", "-o", "ExitOnForwardFailure=yes",
+                    "-o", "ServerAliveInterval=20", "-o", "ServerAliveCountMax=4", "-p", "443",
                     "-R0:127.0.0.1:" + str(self.cfg.http_port), "qr@a.pinggy.io",
                 ]
             )

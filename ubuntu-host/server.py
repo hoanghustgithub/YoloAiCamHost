@@ -346,13 +346,20 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
   <button onclick="cmd('/api/toggle-quality')">✨ Độ nét</button>
   <button onclick="cmd('/api/set-home-preset')">🏠 Lưu Home</button>
 </div>
+<div id="clips" style="padding:10px;font-size:13px;color:#a1a1aa"></div>
 <script>
 async function cmd(p){await fetch(p,{method:'POST'});refresh();}
 async function refresh(){
   try{const r=await fetch('/status');const j=await r.json();
   document.getElementById('st').textContent=`${j.qualityLabel} | Người: ${j.objects} | ${j.fps} FPS | Track: ${j.autoTrack?'BẬT':'TẮT'}`;}catch(e){}
 }
-setInterval(refresh,2000);refresh();
+async function loadClips(){
+  try{const r=await fetch('/api/videos');const j=await r.json();
+  const el=document.getElementById('clips');
+  if(!j.videos||!j.videos.length){el.textContent='Chưa có video đã lưu.';return;}
+  el.innerHTML='<b>Video đã lưu:</b> '+j.videos.slice(0,8).map(v=>`<a style="color:#34d399;margin:0 6px" href="${v.url||('/videos/'+v.name)}" target="_blank">${v.label}</a>`).join('');}catch(e){}
+}
+setInterval(refresh,2000);setInterval(loadClips,15000);refresh();loadClips();
 </script>
 </body></html>"""
 
