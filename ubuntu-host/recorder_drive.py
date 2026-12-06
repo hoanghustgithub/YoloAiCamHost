@@ -209,6 +209,7 @@ class GoogleDriveUploader:
         self._remote_clips: List[RecordedClip] = []
         self._uploaded_names = self._load_uploaded()
         self._running = True
+        self._clips_dir_ref: Optional[str] = None
         self._worker = threading.Thread(target=self._run, daemon=True)
         self._worker.start()
 
@@ -235,6 +236,7 @@ class GoogleDriveUploader:
             self._queue.put(path)
 
     def refresh_and_recover(self, clips_dir: str) -> None:
+        self._clips_dir_ref = clips_dir
         if not self.script_url.startswith("https://"):
             return
         try:
@@ -268,7 +270,15 @@ class GoogleDriveUploader:
         return sorted(merged.values(), key=lambda x: x.name, reverse=True)
 
     def _run(self) -> None:
+        last_scan = 0.0
         while self._running:
+            now = time.monotonic()
+            if self._clips_dir_ref and (now - last_scan >= 300.0):
+                last_scan = now
+                remote_names = {c.name for c in self._remote_clips}
+                for c in list_local_clips(self._clips_dir_ref)[:5]:
+                    if c.name not in self._uploaded_names and c.name not in remote_names:
+                        self._upload_file(os.path.join(self._clips_dir_ref, c.name))
             try:
                 path = self._queue.get(timeout=2.0)
             except queue.Empty:

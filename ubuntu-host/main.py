@@ -1,18 +1,21 @@
+import argparse
+import getpass
 import os
 import signal
 import sys
 import threading
 import time
 
+os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp|fflags;nobuffer|flags;low_delay")
 import cv2
 
 from config import HostConfig, load_config, save_config
 from detector import MotionGate, YoloOnnxPersonDetector, draw_detections
-from ptz_client import DahuaTalkClient, OnvifPtzClient
+from ptz_client import DahuaDvripPtzClient, DahuaTalkClient
 from recorder_drive import GoogleDriveUploader, VideoClipRecorder
 from server import HostState, start_http_server
 from tracker import AutoTracker
-from tunnel_directory import LanDiscoveryResponder, RemoteTunnelRunner, get_local_ip
+from tunnel_directory import LanDiscoveryResponder, RemoteTunnelRunner, get_local_ip, scan_lan_for_dahua
 
 
 def find_model_path(cfg: HostConfig) -> str:
@@ -29,10 +32,43 @@ def find_model_path(cfg: HostConfig) -> str:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="YOLO AI Cam Host (Ubuntu)")
+    parser.add_argument("--ip", help="Dahua camera IP address")
+    parser.add_argument("--user", help="Dahua username (default: admin)")
+    parser.add_argument("--password", help="Dahua password")
+    args = parser.parse_args()
+
     cfg_path = os.path.join(os.path.dirname(__file__), "config.json")
     cfg = load_config(cfg_path)
+    changed = False
+    if args.ip:
+        cfg.dahua_ip = args.ip.strip()
+        changed = True
+    if args.user:
+        cfg.dahua_user = args.user.strip()
+        changed = True
+    if args.password:
+        cfg.dahua_password = args.password
+        changed = True
+
+    if not cfg.dahua_ip.strip():
+        print("[Discovery] Scanning LAN for Dahua cameras (port 37777)...")
+        found_ips = scan_lan_for_dahua()
+        if found_ips:
+            print(f"[Discovery] Found Dahua candidate(s): {', '.join(found_ips)}")
+            if len(found_ips) == 1:
+                cfg.dahua_ip = found_ips[0]
+                changed = True
+    if not cfg.is_dahua_configured() and sys.stdin.isatty():
+        if not cfg.dahua_ip.strip():
+            cfg.dahua_ip = input("Enter Dahua Camera IP: ").strip()
+        if not cfg.dahua_password:
+            cfg.dahua_password = getpass.getpass("Enter Dahua Camera Password: ")
+        changed = True
+    if changed:
+        save_config(cfg, cfg_path)
     if not cfg.is_dahua_configured():
-        print("[Config] Please fill dahua_ip and dahua_password in ubuntu-host/config.json (or set YCAM_DAHUA_IP / YCAM_DAHUA_PASS).")
+        print("[Config] Please configure dahua_ip and dahua_password in ubuntu-host/config.json or pass --ip/--password.")
         sys.exit(1)
 
     model_path = find_model_path(cfg)
@@ -40,7 +76,7 @@ def main() -> None:
     detector = YoloOnnxPersonDetector(model_path)
     motion_gate = MotionGate()
     tracker = AutoTracker()
-    ptz = OnvifPtzClient(lambda: cfg)
+    ptz = DahuaDvripPtzClient(lambda: cfg)
     talk = DahuaTalkClient(lambda: cfg)
 
     clips_dir = os.path.join(os.path.dirname(__file__), "clips")
@@ -218,7 +254,7 @@ def main() -> None:
     http_srv.shutdown()
 
 
-def _dispatch_track(cmd, ptz: OnvifPtzClient, tracker: AutoTracker) -> None:
+def _dispatch_track(cmd, ptz: DahuaDvripPtzClient, tracker: AutoTracker) -> None:
     if cmd.kind == "START":
         threading.Thread(target=lambda: ptz.start_continuous(cmd.direction, cmd.speed), daemon=True).start()
     elif cmd.kind == "STOP":

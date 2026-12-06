@@ -8,7 +8,7 @@ import urllib.request
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from config import HostConfig, load_config
-from ptz_client import encode_16k_pcm_to_g711, parse_backchannel_sdp
+from ptz_client import DvripCodec, encode_16k_pcm_to_g711, parse_backchannel_sdp
 from recorder_drive import (
     RecordedClip,
     format_clip_label,
@@ -84,6 +84,11 @@ class TestUbuntuHost(unittest.TestCase):
             srv = start_http_server(state, port=0)
             port = srv.server_address[1]
             try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=3) as r:
+                    self.assertEqual(200, r.status)
+                    html = r.read().decode("utf-8")
+                    self.assertIn("YOLO AI Cam", html)
+
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}/status", timeout=3) as r:
                     self.assertEqual(200, r.status)
                     st = json.loads(r.read().decode("utf-8"))
@@ -105,6 +110,25 @@ class TestUbuntuHost(unittest.TestCase):
             finally:
                 srv.shutdown()
                 srv.server_close()
+
+    def test_dvrip_binary_codec(self):
+        realm_pkt = DvripCodec.realm_request()
+        self.assertEqual(32, len(realm_pkt))
+        self.assertEqual(0xA0, realm_pkt[0])
+
+        lh, lb = DvripCodec.login_request("admin", "pass123", "Realm1", "Rand1")
+        self.assertEqual(32, len(lh))
+        self.assertTrue(lb.startswith(b"admin&&"))
+
+        ptz_move = DvripCodec.ptz_packet(channel=0, direction="RIGHT", speed=4, stop=False)
+        self.assertEqual(32, len(ptz_move))
+        self.assertEqual(0x12, ptz_move[0])
+        self.assertEqual(0, ptz_move[8])  # start
+        self.assertEqual(3, ptz_move[10])  # RIGHT = 3
+        self.assertEqual(4, ptz_move[12])  # speed
+
+        ptz_stop = DvripCodec.ptz_packet(channel=0, direction="RIGHT", speed=0, stop=True)
+        self.assertEqual(1, ptz_stop[8])  # stop
 
 
 if __name__ == "__main__":

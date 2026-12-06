@@ -21,6 +21,35 @@ def get_local_ip() -> str:
         s.close()
 
 
+def scan_lan_for_dahua(port: int = 37777, timeout_s: float = 0.25) -> list:
+    import concurrent.futures
+
+    local_ip = get_local_ip()
+    parts = local_ip.split(".")
+    if len(parts) != 4:
+        return []
+    prefix = ".".join(parts[:3])
+
+    def probe(ip: str):
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.settimeout(timeout_s)
+        try:
+            if s.connect_ex((ip, port)) == 0:
+                return ip
+        except Exception:
+            pass
+        finally:
+            s.close()
+        return None
+
+    found = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=64) as ex:
+        for res in ex.map(probe, [f"{prefix}.{i}" for i in range(1, 255)]):
+            if res:
+                found.append(res)
+    return found
+
+
 class LanDiscoveryResponder:
     """Responds to UDP port 8888 YCAM_DISCOVER_V1 queries from Android Viewer."""
 

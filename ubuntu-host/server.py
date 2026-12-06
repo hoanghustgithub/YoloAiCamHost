@@ -180,6 +180,9 @@ def make_handler(state: HostState):
                 self._serve_video_range(full)
             elif path == "/stream":
                 self._serve_mjpeg(self._is_remote())
+            elif path == "/" or path == "/index.html":
+                html = _DASHBOARD_HTML.encode("utf-8")
+                self._send_bytes(200, "text/html; charset=utf-8", html)
             else:
                 self._send_bytes(200, "application/json; charset=utf-8", state.build_status_json())
 
@@ -315,6 +318,43 @@ def make_handler(state: HostState):
                         state.active_lan_clients = max(0, state.active_lan_clients - 1)
 
     return YoloHttpHandler
+
+
+_DASHBOARD_HTML = """<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>YOLO AI Cam — Ubuntu Host</title>
+<style>
+  body{margin:0;background:#09090b;color:#f4f4f5;font-family:system-ui,sans-serif;text-align:center}
+  .bar{padding:10px 16px;background:#18181b;display:flex;justify-content:space-between;align-items:center}
+  img{max-width:100%;max-height:72vh;background:#020617;display:block;margin:8px auto;border-radius:10px}
+  .controls{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;padding:10px}
+  button{background:#27272a;color:#fff;border:0;border-radius:10px;padding:10px 14px;cursor:pointer;font-size:14px}
+  button:hover{background:#3f3f46}
+</style>
+</head>
+<body>
+<div class="bar"><b>YOLO AI Cam (Ubuntu Host)</b><span id="st">Đang kết nối...</span></div>
+<img src="/stream" alt="Live Stream"/>
+<div class="controls">
+  <button onclick="cmd('/api/ptz?dir=LEFT')">⬅ Trái</button>
+  <button onclick="cmd('/api/ptz?dir=UP')">⬆ Lên</button>
+  <button onclick="cmd('/api/ptz?dir=DOWN')">⬇ Xuống</button>
+  <button onclick="cmd('/api/ptz?dir=RIGHT')">➡ Phải</button>
+  <button onclick="cmd('/api/toggle-autotracking')">🎯 Auto-Track</button>
+  <button onclick="cmd('/api/toggle-quality')">✨ Độ nét</button>
+  <button onclick="cmd('/api/set-home-preset')">🏠 Lưu Home</button>
+</div>
+<script>
+async function cmd(p){await fetch(p,{method:'POST'});refresh();}
+async function refresh(){
+  try{const r=await fetch('/status');const j=await r.json();
+  document.getElementById('st').textContent=`${j.qualityLabel} | Người: ${j.objects} | ${j.fps} FPS | Track: ${j.autoTrack?'BẬT':'TẮT'}`;}catch(e){}
+}
+setInterval(refresh,2000);refresh();
+</script>
+</body></html>"""
 
 
 def start_http_server(state: HostState, port: int = 8080) -> ThreadingHTTPServer:
