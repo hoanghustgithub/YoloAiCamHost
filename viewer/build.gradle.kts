@@ -11,8 +11,8 @@ android {
         applicationId = "com.tontonyuta.yoloaicam.viewer"
         minSdk = 26
         targetSdk = 34
-        versionCode = 48
-        versionName = "4.4.1-viewer"
+        versionCode = 49
+        versionName = "4.5.0-viewer"
     }
 
     buildTypes {

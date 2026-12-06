@@ -200,7 +200,7 @@ class AiCamService : LifecycleService(), RemoteControlListener, RemoteTunnelList
         dahuaFetcher = DahuaSnapshotFetcher(this)
         dahuaTalkClient = DahuaTalkClient { dahuaFetcher.resolveReachableConfig() }
         driveUploader = GoogleDriveUploader(this)
-        driveUploader.refreshRemoteClipsAsync()
+        driveUploader.refreshRemoteClipsAsync(VideoClipStorage.getClipsDir(this))
         videoClipRecorder = VideoClipRecorder(this) { clipFile ->
             driveUploader.enqueueUpload(clipFile)
         }

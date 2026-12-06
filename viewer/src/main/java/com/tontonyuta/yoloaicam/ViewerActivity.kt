@@ -11,7 +11,9 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.MediaStore
 import android.view.View
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
@@ -93,6 +95,7 @@ class ViewerActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(R.layout.activity_viewer)
         roleManager = AppRoleManager(this)
         directoryClient = CloudDirectoryClient(this)
@@ -355,6 +358,7 @@ class ViewerActivity : AppCompatActivity() {
         val st = latestStatus
         val alertsOn = ViewerNotificationHelper.isAlertsEnabled(this)
         val items = arrayOf(
+            "📸 Chụp ảnh lưu vào máy",
             "🔔 Thông báo trực tiếp" + if (alertsOn) " (Đang bật)" else " (Đang tắt)",
             "🎯 Tự xoay theo người" + if (st?.autoTrack != false) " (Đang bật)" else " (Đang tắt)",
             "🏠 Đặt góc hiện tại làm góc chính (Home)",
@@ -368,7 +372,8 @@ class ViewerActivity : AppCompatActivity() {
             .setTitle("Tùy chọn Camera")
             .setItems(items) { _, which ->
                 when (which) {
-                    0 -> {
+                    0 -> saveSnapshotToGallery()
+                    1 -> {
                         val next = !alertsOn
                         ViewerNotificationHelper.setAlertsEnabled(this, next)
                         if (next) {
@@ -379,20 +384,66 @@ class ViewerActivity : AppCompatActivity() {
                             Toast.makeText(this, "Đã tắt thông báo trực tiếp", Toast.LENGTH_SHORT).show()
                         }
                     }
-                    1 -> sendCmd("/api/toggle-autotracking")
-                    2 -> {
+                    2 -> sendCmd("/api/toggle-autotracking")
+                    3 -> {
                         sendCmd("/api/set-home-preset")
                         Toast.makeText(this, "Đã lưu góc chính (Home Preset 1)", Toast.LENGTH_SHORT).show()
                     }
-                    3 -> sendCmd("/api/toggle-flip-v")
-                    4 -> sendCmd("/api/toggle-flip-h")
-                    5 -> sendCmd("/api/toggle-roi")
-                    6 -> sendCmd("/api/toggle-power")
-                    7 -> showConnectDialog()
+                    4 -> sendCmd("/api/toggle-flip-v")
+                    5 -> sendCmd("/api/toggle-flip-h")
+                    6 -> sendCmd("/api/toggle-roi")
+                    7 -> sendCmd("/api/toggle-power")
+                    8 -> showConnectDialog()
                 }
             }
             .setNegativeButton("Đóng", null)
             .show()
+    }
+
+    private fun saveSnapshotToGallery() {
+        val bmp = currentBitmap
+        if (bmp == null || bmp.isRecycled) {
+            Toast.makeText(this, "Chưa có khung hình để chụp", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val copy = try {
+            bmp.copy(Bitmap.Config.ARGB_8888, false)
+        } catch (_: Throwable) {
+            Toast.makeText(this, "Không sao chép được ảnh", Toast.LENGTH_SHORT).show()
+            return
+        }
+        cmdExecutor.execute {
+            try {
+                val name = "YCAM_${System.currentTimeMillis()}.jpg"
+                val values = android.content.ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, name)
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/YOLO_AI_Cam")
+                        put(MediaStore.Images.Media.IS_PENDING, 1)
+                    }
+                }
+                val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: throw IllegalStateException("MediaStore trả về null")
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    copy.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    values.clear()
+                    values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                    contentResolver.update(uri, values, null, null)
+                }
+                runOnUiThread {
+                    Toast.makeText(this, "Đã lưu ảnh vào Thư viện (YOLO_AI_Cam)", Toast.LENGTH_SHORT).show()
+                }
+            } catch (t: Throwable) {
+                runOnUiThread {
+                    Toast.makeText(this, "Lỗi lưu ảnh: ${t.message}", Toast.LENGTH_SHORT).show()
+                }
+            } finally {
+                if (!copy.isRecycled) copy.recycle()
+            }
+        }
     }
 
     private fun sendCmd(path: String) {

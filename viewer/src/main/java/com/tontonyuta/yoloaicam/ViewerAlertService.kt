@@ -58,17 +58,23 @@ class ViewerAlertService : Service() {
 
         if (running.compareAndSet(false, true)) {
             worker = Thread({
+                var cachedUrl: String? = null
                 while (running.get() && ViewerNotificationHelper.isAlertsEnabled(this)) {
                     try {
                         val cfg = roleManager.getHostConnection()
-                        val resolved = apiClient.resolveBestEndpoint(cfg, directoryClient, roleManager)
-                        if (resolved != null) {
-                            val st = apiClient.fetchStatus(resolved.first, cfg.pin)
-                            if (st != null) {
-                                ViewerNotificationHelper.notifyIfNewAlert(this, st)
+                        var st = cachedUrl?.let { apiClient.fetchStatus(it, cfg.pin) }
+                        if (st == null) {
+                            val resolved = apiClient.resolveBestEndpoint(cfg, directoryClient, roleManager)
+                            cachedUrl = resolved?.first
+                            if (cachedUrl != null) {
+                                st = apiClient.fetchStatus(cachedUrl, cfg.pin)
                             }
                         }
+                        if (st != null) {
+                            ViewerNotificationHelper.notifyIfNewAlert(this, st)
+                        }
                     } catch (_: Throwable) {
+                        cachedUrl = null
                     }
                     try {
                         Thread.sleep(15_000L)

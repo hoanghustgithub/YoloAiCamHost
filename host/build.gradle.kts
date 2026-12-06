@@ -11,8 +11,8 @@ android {
         applicationId = "com.tontonyuta.yoloaicam"
         minSdk = 26
         targetSdk = 34
-        versionCode = 48
-        versionName = "4.4.1-host"
+        versionCode = 49
+        versionName = "4.5.0-host"
     }
 
     buildTypes {

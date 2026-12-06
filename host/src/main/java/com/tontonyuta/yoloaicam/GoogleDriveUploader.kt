@@ -67,7 +67,7 @@ class GoogleDriveUploader(context: Context) {
 
     fun getUploadedClips(): List<RecordedClip> = uploadedClips.toList()
 
-    fun refreshRemoteClipsAsync() {
+    fun refreshRemoteClipsAsync(clipsDir: File? = null) {
         val urlStr = getScriptUrl()
         if (!urlStr.startsWith("https://")) return
         executor.execute {
@@ -104,6 +104,32 @@ class GoogleDriveUploader(context: Context) {
             } finally {
                 conn.disconnect()
             }
+            if (clipsDir != null && clipsDir.exists()) {
+                val uploadedSet = getUploadedNamesSet()
+                val remoteNames = uploadedClips.map { it.name }.toSet()
+                val pending = VideoClipStorage.listClips(clipsDir)
+                    .filter { it.name !in uploadedSet && it.name !in remoteNames }
+                    .take(10)
+                for (clip in pending) {
+                    val f = File(clipsDir, clip.name)
+                    if (f.exists()) enqueueUpload(f)
+                }
+            }
+        }
+    }
+
+    private fun getUploadedNamesSet(): Set<String> {
+        return prefs.getStringSet("uploaded_names", emptySet()) ?: emptySet()
+    }
+
+    private fun markUploaded(name: String) {
+        val next = getUploadedNamesSet().toMutableSet()
+        next.add(name)
+        if (next.size > 200) {
+            val trimmed = next.sortedDescending().take(150).toSet()
+            prefs.edit().putStringSet("uploaded_names", trimmed).apply()
+        } else {
+            prefs.edit().putStringSet("uploaded_names", next).apply()
         }
     }
 
@@ -165,6 +191,7 @@ class GoogleDriveUploader(context: Context) {
                     if (uploadedClips.size > 40) {
                         uploadedClips.removeAt(uploadedClips.lastIndex)
                     }
+                    markUploaded(file.name)
                     AppLogger.log("Drive uploaded: ${file.name} (${sizeKb} KB)")
                     return true
                 } else {
