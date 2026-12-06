@@ -11,8 +11,11 @@ android {
         applicationId = "com.tontonyuta.yoloaicam"
         minSdk = 26
         targetSdk = 34
-        versionCode = 49
-        versionName = "4.5.0-host"
+        versionCode = 50
+        versionName = "4.5.1-host"
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     buildTypes {

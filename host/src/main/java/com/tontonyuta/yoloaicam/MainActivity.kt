@@ -164,7 +164,7 @@ class MainActivity : AppCompatActivity(), ServiceUiListener {
         btnRemote.setOnClickListener { showRemoteInternetDialog() }
         hostUrlText.setOnClickListener { showRemoteInternetDialog() }
         btnUpdate.setOnClickListener { showUpdateDialog() }
-        btnSwitchToViewer.setOnClickListener { switchToViewerMode() }
+        btnSwitchToViewer.visibility = View.GONE
 
         AppLogger.consumeLastCrash()?.let { crashReport ->
             showLogDialog("Crash Report (Lần chạy trước)", crashReport)

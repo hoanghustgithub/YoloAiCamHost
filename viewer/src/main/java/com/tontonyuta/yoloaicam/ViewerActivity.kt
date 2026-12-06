@@ -337,6 +337,7 @@ class ViewerActivity : AppCompatActivity() {
     private fun stopLoops() {
         running.set(false)
         talkSender.stop()
+        pendingBitmap.getAndSet(null)?.let { if (!it.isRecycled) it.recycle() }
         runOnUiThread { updateTalkButtonUi(false) }
         activeBaseUrl = null
     }
