@@ -20,3 +20,10 @@ qr_*.png
 # OS / Misc
 .DS_Store
 Thumbs.db
+
+# Ubuntu PC Host runtime & secrets
+ubuntu-host/.venv/
+ubuntu-host/clips/
+ubuntu-host/config.json
+ubuntu-host/uploaded_drive.json
+**/__pycache__/
